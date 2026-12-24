@@ -100,31 +100,51 @@ if (context) {
   }));
   let width, height, frame;
   let lastDraw = 0;
+  const pointer = { x: 0, y: 0, targetX: 0, targetY: 0, strength: 0, active: false };
 
   function draw(time) {
     context.clearRect(0, 0, width, height);
     const smallerScreen = width < 720;
     const reach = smallerScreen ? 113 : 190;
+    const radius = smallerScreen ? 160 : 240;
     const phase = time / 6000;
-    const nodes = points.slice(0, smallerScreen ? 25 : points.length).map(point => ({
-      x: point.x * width + Math.cos(phase + point.phase) * 12,
-      y: point.y * height + Math.sin(phase + point.phase) * 12,
-    }));
-    context.lineWidth = .8;
+    pointer.x += (pointer.targetX - pointer.x) * .4;
+    pointer.y += (pointer.targetY - pointer.y) * .4;
+    pointer.strength += ((pointer.active ? 1 : 0) - pointer.strength) * .24;
+    if (pointer.strength > .01) {
+      const glow = context.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, radius);
+      glow.addColorStop(0, `rgba(119, 108, 240, ${.22 * pointer.strength})`);
+      glow.addColorStop(.5, `rgba(119, 108, 240, ${.085 * pointer.strength})`);
+      glow.addColorStop(1, 'rgba(119, 108, 240, 0)');
+      context.fillStyle = glow;
+      context.fillRect(pointer.x - radius, pointer.y - radius, radius * 2, radius * 2);
+    }
+    const nodes = points.slice(0, smallerScreen ? 25 : points.length).map(point => {
+      const x = point.x * width + Math.cos(phase + point.phase) * 12;
+      const y = point.y * height + Math.sin(phase + point.phase) * 12;
+      const dx = x - pointer.x;
+      const dy = y - pointer.y;
+      const energy = pointer.strength * Math.max(0, 1 - Math.hypot(dx, dy) / radius);
+      return { x: x + dx * energy * .65, y: y + dy * energy * .65, energy };
+    });
     nodes.forEach((node, index) => {
       for (let next = index + 1; next < nodes.length; next++) {
         const neighbor = nodes[next];
         const distance = Math.hypot(node.x - neighbor.x, node.y - neighbor.y);
-        if (distance > reach) continue;
+        const energy = Math.max(node.energy, neighbor.energy);
+        const linkReach = reach + energy * 65;
+        if (distance > linkReach) continue;
         context.beginPath();
         context.moveTo(node.x, node.y);
         context.lineTo(neighbor.x, neighbor.y);
-        context.strokeStyle = `rgba(112, 106, 207, ${.39 * (1 - distance / reach)})`;
+        context.lineWidth = .8 + energy;
+        context.strokeStyle = `rgba(112, 106, 207, ${(.39 + energy * .65) * (1 - distance / linkReach)})`;
         context.stroke();
       }
       context.beginPath();
-      context.arc(node.x, node.y, index % 5 === 0 ? 2 : 1.2, 0, Math.PI * 2);
-      context.fillStyle = 'rgba(133, 126, 224, .38)';
+      const size = index % 5 === 0 ? 2 : 1.2;
+      context.arc(node.x, node.y, size + node.energy * 1.8, 0, Math.PI * 2);
+      context.fillStyle = `rgba(133, 126, 224, ${.38 + node.energy * .58})`;
       context.fill();
     });
   }
@@ -149,10 +169,26 @@ if (context) {
 
   function syncNetwork() {
     cancelAnimationFrame(frame);
+    pointer.active = false;
+    pointer.strength = 0;
     resizeNetwork();
     if (!reducedMotion.matches) frame = requestAnimationFrame(animate);
   }
 
+  addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch' || reducedMotion.matches) return;
+    pointer.targetX = event.clientX;
+    pointer.targetY = event.clientY;
+    if (pointer.strength < .01) {
+      pointer.x = pointer.targetX;
+      pointer.y = pointer.targetY;
+    }
+    pointer.active = true;
+  }, { passive: true });
+  addEventListener('pointerout', event => {
+    if (!event.relatedTarget) pointer.active = false;
+  });
+  addEventListener('blur', () => { pointer.active = false; });
   addEventListener('resize', resizeNetwork);
   reducedMotion.addEventListener('change', syncNetwork);
   syncNetwork();
